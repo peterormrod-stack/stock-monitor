@@ -1,2 +1,2 @@
-- Scorecard rewritten in plain English: says whether each kind of signal is worth following, with a clear verdict
-- New "Fund portfolios" tab: each fund's total value and the % of its money in each company
+- New "Hot or not" board (the old Scorecard tab): two lists, "Being bought (hot)" and "Being sold (not)", adding up every buying and selling sign per stock with the reasons
+- The scorecard is still there underneath

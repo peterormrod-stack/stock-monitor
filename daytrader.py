@@ -82,6 +82,7 @@ class Market:
         self.name = name
         self.data_time = None      # end of the newest price bar seen in the last scan
         self.scanned = None        # how many stocks the last scan got prices for
+        self.flows: dict = {}      # ticker -> buy/sell volume estimate from the last scan
         self.cfg = cfg
         self.suffix = cfg.get("ticker_suffix", "")
         self.tz = ZoneInfo(cfg["timezone"])
@@ -219,7 +220,8 @@ def volume_pressure(bars: pd.DataFrame, minutes: int = 30, heavy_x: float = 3.0,
     text = f"{mood} ({buy_pct:.0f}% buy / {100 - buy_pct:.0f}% sell)"
     if heavy:
         text = f"⚠ BIG SELLING {heavy:.1f}x normal volume at {heavy_at}. " + text
-    return {"buy_pct": round(buy_pct, 1), "heavy": round(heavy, 1), "heavy_at": heavy_at, "text": text}
+    return {"buy_pct": round(buy_pct, 1), "heavy": round(heavy, 1), "heavy_at": heavy_at, "text": text,
+            "price": float(today["Close"].iloc[-1])}
 
 
 # ======================================================================
@@ -362,6 +364,16 @@ def run_scan(cfg: dict, market: Market) -> list[MomentumHit]:
     market.data_time = max(newest).to_pydatetime() + dt.timedelta(minutes=5) if newest else None
     pcs = prev_closes(bars)
     hits = []
+    m = cfg["momentum"]
+    flows = {}
+    for t, b in bars.items():
+        try:
+            vp = volume_pressure(b, m.get("volume_window_minutes", 30), m.get("heavy_sell_volume_x", 3.0))
+            if vp:
+                flows[t] = vp
+        except Exception:
+            pass
+    market.flows = flows
     for t, b in bars.items():
         try:
             h = momentum_check(t, b, pcs.get(t), cfg["momentum"])
@@ -390,6 +402,7 @@ class Position:
     stop: float = 0.0          # your own sell-below price for this trade (0 = none)
     target: float = 0.0        # your own sell-above price (0 = none)
     flow: str = ""             # buy vs sell volume estimate (not saved as a setting)
+    vp: dict = field(default_factory=dict)
 
 
 def load_positions() -> list[Position]:
@@ -450,6 +463,7 @@ def sell_check(p: Position, bars: pd.DataFrame, s: dict, mins_to_close: float | 
     vp = volume_pressure(bars, m.get("volume_window_minutes", 30), s.get("heavy_sell_volume_x", 3.0),
                          bar_minutes=1)
     p.flow = vp["text"] if vp else ""
+    p.vp = vp or {}
     if vp and vp["heavy"] and s.get("alert_on_heavy_selling", True):
         out.append((f"heavy_sell_{vp['heavy_at']}",
                     f"Consider selling {p.ticker}: heavy selling, a drop on {vp['heavy']:.1f}x normal volume "
@@ -594,11 +608,91 @@ def fetch_quotes(tickers: list[str]) -> dict:
             vp = volume_pressure(b)
             if vp:
                 out[t]["flow"] = vp["text"]
+                out[t]["vp"] = vp
     except Exception as e:
         log(f"favourite volumes: {e}")
     for t in tickers:
         out[t]["earnings"] = next_earnings(t)
     return out
+
+
+# ======================================================================
+# Hot or not: every buying / selling sign for a stock added up
+# ======================================================================
+HEAT_VERDICT_POINTS = {"Strong buy": 3, "Buy": 2, "Hold": 0, "Sell": -2, "Strong sell": -3, "Avoid": -2}
+
+
+def heat_board(flows: dict, hits: list, recs: list, funds_data: list, news_items: list,
+               prices: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """Returns (hot, not_hot): stocks with the strongest buying signs and the strongest selling signs.
+    Each row: ticker, score, price, reasons (list of text)."""
+    board: dict[str, dict] = {}
+    prices = dict(prices or {})
+
+    def add(t, pts, why, price=None):
+        if not t:
+            return
+        t = t.upper()
+        r = board.setdefault(t, {"ticker": t, "score": 0, "price": None, "plus": [], "minus": []})
+        r["score"] += pts
+        (r["plus"] if pts > 0 else r["minus"]).append(why)
+        if price and not r["price"]:
+            r["price"] = price
+
+    for h in hits:
+        add(h.ticker, 2, f"moving up now (+{h.day_pct:.1f}% today, score {h.score})", h.price)
+    for t, vp in flows.items():
+        b = vp.get("buy_pct", 50)
+        if vp.get("heavy"):
+            add(t, -3, f"BIG SELLING: a drop on {vp['heavy']:.1f}x normal volume at {vp['heavy_at']}", vp.get("price"))
+        if b >= 70:
+            add(t, 2, f"heavy buying ({b:.0f}% of recent volume)", vp.get("price"))
+        elif b >= 60:
+            add(t, 1, f"mostly buying ({b:.0f}% of recent volume)", vp.get("price"))
+        elif b <= 30:
+            add(t, -2, f"heavy selling ({100 - b:.0f}% of recent volume)", vp.get("price"))
+        elif b <= 40:
+            add(t, -1, f"mostly selling ({100 - b:.0f}% of recent volume)", vp.get("price"))
+    cutoff = (dt.datetime.now() - dt.timedelta(days=5)).isoformat()
+    latest: dict[str, dict] = {}
+    for r in recs:
+        if r.get("ticker") and (r.get("time") or "") >= cutoff:
+            latest[r["ticker"].upper()] = r          # recs are oldest first, so the newest wins
+    for t, r in latest.items():
+        pts = HEAT_VERDICT_POINTS.get(r.get("verdict"), 0)
+        if pts:
+            add(t, pts, f"Claude says {r['verdict']} ({str(r.get('time', ''))[5:10]})", r.get("price"))
+    try:
+        import funds as fm
+        for c in fm.consensus(funds_data, 80):
+            if c.get("ticker") and c["funds"] >= 2:
+                add(c["ticker"], 2 if c["funds"] >= 4 else 1,
+                    f"{c['funds']} top funds bought last quarter ({', '.join(c['buyers'][:3])}"
+                    f"{'...' if c['funds'] > 3 else ''})")
+        for c in fm.consensus_sells(funds_data, 80):
+            if c.get("ticker") and c["funds"] >= 2:
+                add(c["ticker"], -2 if c["funds"] >= 4 else -1, f"{c['funds']} top funds sold last quarter")
+    except Exception as e:
+        log(f"hot or not funds: {e}")
+    since = (dt.datetime.now() - dt.timedelta(hours=24)).isoformat()[:16]
+    seen = set()
+    for it in news_items:
+        if it.impact < 3 or it.published < since or it.direction not in ("up", "down"):
+            continue
+        for t in it.tickers[:3]:
+            if (t, it.direction) in seen:
+                continue
+            seen.add((t, it.direction))
+            add(t, 1 if it.direction == "up" else -1,
+                f"{'good' if it.direction == 'up' else 'bad'} news: {it.title[:70]}")
+    rows = []
+    for r in board.values():
+        r["price"] = r["price"] or prices.get(r["ticker"])
+        r["reasons"] = r["plus"] + r["minus"] if r["score"] > 0 else r["minus"] + r["plus"]
+        rows.append(r)
+    hot = sorted([r for r in rows if r["score"] >= 2], key=lambda r: (-r["score"], -len(r["plus"])))
+    cold = sorted([r for r in rows if r["score"] <= -2], key=lambda r: (r["score"], -len(r["minus"])))
+    return hot, cold
 
 
 # ======================================================================
@@ -627,7 +721,7 @@ def notify(title: str, body: str, cfg: dict) -> None:
 
 
 TOASTS: queue.Queue = queue.Queue()
-APP_VERSION = "2026.12.18-9"
+APP_VERSION = "2026.12.18-10"
 
 
 # ======================================================================
@@ -1550,24 +1644,94 @@ def run_gui():
     # --- tab: Scorecard (how the alerts and Claude's views turned out)
     import extras as extras_mod
     tab_score = ttk.Frame(nb)
-    nb.add(tab_score, text="  Scorecard  ")
+    nb.add(tab_score, text="  Hot or not  ")
+    hbar = ttk.Frame(tab_score)
+    hbar.pack(fill="x", pady=(4, 0))
+    ttk.Label(hbar, text="What's hot and what's not right now", style="Big.TLabel").pack(side="left")
+    heat_time = tk.StringVar(value="")
+    ttk.Label(hbar, textvariable=heat_time, foreground="#555555").pack(side="right")
+    ttk.Label(tab_score, wraplength=1150, justify="left", foreground="#444444", text=(
+        "Every buying and selling sign the app sees, added up per stock: moving-up alerts, buy vs sell volume "
+        "(estimated), big-volume selling, Claude's views (last 5 days), top funds' buying and selling (last quarter) "
+        "and big news (last 24 hours). More ▲ = more signs of buying; more ▼ = more signs of selling. "
+        "These are signs, not advice.")).pack(anchor="w")
+    heat_row = ttk.Frame(tab_score)
+    heat_row.pack(fill="both", expand=True, pady=(2, 6))
+    heat_trees = {}
+    for side, title, colour in (("hot", "Being bought (hot)", "#1E7B34"), ("cold", "Being sold (not)", "#B3261E")):
+        box = ttk.Frame(heat_row)
+        box.pack(side="left", fill="both", expand=True, padx=(0, 6) if side == "hot" else (6, 0))
+        tk.Label(box, text=title, fg=colour, font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        tv = ttk.Treeview(box, columns=("ticker", "heat", "price", "why"), show="headings", height=8)
+        for c, w, t in [("ticker", 65, "Ticker"), ("heat", 105, "Strength"), ("price", 65, "Price"), ("why", 380, "Why")]:
+            tv.heading(c, text=t)
+            tv.column(c, width=w, anchor="w", stretch=(c == "why"))
+        tv.tag_configure(side, foreground=colour)
+        tv.pack(fill="both", expand=True)
+        link_tickers(tv, "ticker")
+        heat_trees[side] = tv
+        detail = tk.StringVar(value="Click a row to read all the reasons.")
+        ttk.Label(box, textvariable=detail, wraplength=560, justify="left", foreground="#333333").pack(anchor="w")
+
+        def on_pick(_e, tv=tv, detail=detail):
+            sel = tv.selection()
+            if sel:
+                v = tv.item(sel[0], "values")
+                if v and v[0]:
+                    detail.set(f"{v[0]}: " + v[3].replace("; ", " • "))
+        tv.bind("<<TreeviewSelect>>", on_pick)
+
+    def show_heat():
+        prices = {t: q.get("price") for t, q in worker.quotes.items() if isinstance(q.get("price"), (int, float))}
+        flows = {}
+        for mk in worker.markets:
+            flows.update(getattr(mk, "flows", {}) or {})
+        for t, qd in worker.quotes.items():
+            if qd.get("vp"):
+                flows[t] = qd["vp"]
+        with lock:
+            for p_ in positions:
+                if p_.vp:
+                    flows[p_.ticker] = p_.vp
+                if p_.last_price:
+                    prices[p_.ticker] = p_.last_price
+        hits = [h for hs in worker.hits_by_market.values() for h in hs]
+        try:
+            import ai as ai_mod
+            recs = ai_mod.load_recs()
+        except Exception:
+            recs = []
+        hot, cold = heat_board(flows, hits, recs, worker.funds_data, list(worker.news_items), prices)
+        for side, rows in (("hot", hot), ("cold", cold)):
+            tv = heat_trees[side]
+            tv.delete(*tv.get_children())
+            for r in rows[:60]:
+                n = min(abs(r["score"]), 5)
+                mark = ("▲" if side == "hot" else "▼") * n
+                tv.insert("", "end", tags=(side,), values=(
+                    r["ticker"], f"{mark} {r['score']:+d}", f"{r['price']:.2f}" if r["price"] else "",
+                    "; ".join(r["reasons"])))
+            if not rows:
+                tv.insert("", "end", values=("", "", "", "Nothing strong yet. This fills in as the market is scanned."))
+        heat_time.set(f"Updated {dt.datetime.now():%H:%M}  (every minute)")
+
     sbar = ttk.Frame(tab_score)
     sbar.pack(fill="x", pady=4)
-    ttk.Label(sbar, text="Are the alerts worth following?", style="Big.TLabel").pack(side="left")
+    ttk.Label(sbar, text="Scorecard: are the alerts worth following?", style="Big.TLabel").pack(side="left")
     ttk.Button(sbar, text="Update now", command=worker.score_now.set).pack(side="right")
     ttk.Label(tab_score, wraplength=1100, justify="left", foreground="#444444", text=(
         "Every time the app says a stock is 'moving up', or Claude gives a Buy or Sell view, it notes the price. "
         "Later it checks what the price did next. If the signals were useless, a stock would be higher about half the "
         "time, like a coin flip, so look for numbers well above 50% and an average change above zero. "
         "Under 10 results is too early to judge. Past results don't guarantee future ones.")).pack(anchor="w", pady=(0, 6))
-    score_txt = tk.Text(tab_score, height=5, wrap="word", font=("Segoe UI", 10), relief="flat",
+    score_txt = tk.Text(tab_score, height=4, wrap="word", font=("Segoe UI", 10), relief="flat",
                         background="#F4F7FB", padx=10, pady=6)
     score_txt.tag_configure("good", foreground="#1E7B34", font=("Segoe UI", 10, "bold"))
     score_txt.tag_configure("bad", foreground="#B3261E", font=("Segoe UI", 10, "bold"))
     score_txt.tag_configure("plain", foreground="#555555", font=("Segoe UI", 10, "bold"))
     score_txt.pack(fill="x")
     ttk.Label(tab_score, text="The detail", style="Big.TLabel", padding=(0, 6)).pack(anchor="w")
-    score_tv = ttk.Treeview(tab_score, columns=("what", "after", "n", "pct", "avg", "verdict"), show="headings", height=8)
+    score_tv = ttk.Treeview(tab_score, columns=("what", "after", "n", "pct", "avg", "verdict"), show="headings", height=5)
     for c, w, t in [("what", 300, "Signal"), ("after", 110, "Checked after"), ("n", 100, "Times checked"),
                     ("pct", 150, "How often it worked"), ("avg", 150, "Average price change"), ("verdict", 260, "Verdict")]:
         score_tv.heading(c, text=t)
@@ -1576,14 +1740,14 @@ def run_gui():
     score_tv.tag_configure("bad", background="#ffe0e0")
     score_tv.pack(fill="x")
     ttk.Label(tab_score, text="Each signal and what the price did next", style="Big.TLabel", padding=(0, 6)).pack(anchor="w")
-    srec_tv = ttk.Treeview(tab_score, columns=("time", "kind", "ticker", "price", "r1", "r2", "r3"), show="headings", height=8)
+    srec_tv = ttk.Treeview(tab_score, columns=("time", "kind", "ticker", "price", "r1", "r2", "r3"), show="headings", height=5)
     for c, w, t in [("time", 130, "When"), ("kind", 170, "Signal"), ("ticker", 80, "Ticker"), ("price", 90, "Price then"),
                     ("r1", 170, "First check"), ("r2", 170, "Second check"), ("r3", 170, "Third check")]:
         srec_tv.heading(c, text=t)
         srec_tv.column(c, width=w, anchor="w")
     srec_tv.tag_configure("good", foreground="#1E7B34")
     srec_tv.tag_configure("bad", foreground="#B3261E")
-    srec_tv.pack(fill="both", expand=True)
+    srec_tv.pack(fill="x")
     link_tickers(srec_tv, "ticker")
     make_sortable(score_tv)
     make_sortable(srec_tv)
@@ -2370,6 +2534,11 @@ def run_gui():
         except queue.Empty:
             pass
         poll.n += 1
+        if poll.n % 120 == 1:        # every minute
+            try:
+                show_heat()
+            except Exception as e:
+                log(f"hot or not: {e}")
         if poll.n % 4 == 0:          # every 2 s: put re-filled lists back in the order you chose
             resort_all()
         root.after(500, poll)
