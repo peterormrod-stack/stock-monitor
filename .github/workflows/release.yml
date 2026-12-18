@@ -1,9 +1,11 @@
 name: Build installer
 
-# Push a tag like v2026.12.18-8 (matching APP_VERSION in daytrader.py) to publish a release.
+# Every push to main builds the installer. When APP_VERSION in daytrader.py is new,
+# a GitHub release v<APP_VERSION> is published with the installer attached; the app's
+# "Check for updates" button picks that up.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -19,19 +21,25 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Read version
+        id: ver
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Select-String -Path daytrader.py -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          gh release view "v$ver" *> $null
+          if ($LASTEXITCODE -eq 0) { "exists=true" >> $env:GITHUB_OUTPUT } else { "exists=false" >> $env:GITHUB_OUTPUT }
+          $global:LASTEXITCODE = 0
+          Write-Host "Version $ver"
+
       - name: Install Inno Setup
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --no-progress -y
           }
-
-      - name: Check version matches tag
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: pwsh
-        run: |
-          $ver = (Select-String -Path daytrader.py -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
-          if ("v$ver" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match APP_VERSION $ver" }
 
       - name: Build
         shell: pwsh
@@ -47,14 +55,10 @@ jobs:
           path: installer-output/StockMonitorSetup.exe
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.ver.outputs.exists == 'false'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $notes = if (Test-Path RELEASE_NOTES.md) { "RELEASE_NOTES.md" } else { $null }
-          if ($notes) {
-            gh release create "${{ github.ref_name }}" "installer-output/StockMonitorSetup.exe" --title "Stock Monitor ${{ github.ref_name }}" --notes-file $notes
-          } else {
-            gh release create "${{ github.ref_name }}" "installer-output/StockMonitorSetup.exe" --title "Stock Monitor ${{ github.ref_name }}" --notes "New version"
-          }
+          $tag = "v${{ steps.ver.outputs.version }}"
+          gh release create $tag "installer-output/StockMonitorSetup.exe" --target "${{ github.sha }}" --title "Stock Monitor $tag" --notes-file RELEASE_NOTES.md
