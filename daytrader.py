@@ -627,7 +627,7 @@ def notify(title: str, body: str, cfg: dict) -> None:
 
 
 TOASTS: queue.Queue = queue.Queue()
-APP_VERSION = "2026.12.18-8"
+APP_VERSION = "2026.12.18-9"
 
 
 # ======================================================================
@@ -1553,23 +1553,36 @@ def run_gui():
     nb.add(tab_score, text="  Scorecard  ")
     sbar = ttk.Frame(tab_score)
     sbar.pack(fill="x", pady=4)
-    ttk.Label(sbar, text="How often the 'moving up' alerts were followed by a rise, and how Claude's views turned out. "
-                         "Past results don't guarantee future ones.", foreground="#555555").pack(side="left")
+    ttk.Label(sbar, text="Are the alerts worth following?", style="Big.TLabel").pack(side="left")
     ttk.Button(sbar, text="Update now", command=worker.score_now.set).pack(side="right")
-    score_tv = ttk.Treeview(tab_score, columns=("what", "after", "n", "pct", "avg", "meaning"), show="headings", height=9)
-    for c, w, t in [("what", 280, "What"), ("after", 90, "After"), ("n", 70, "How many"), ("pct", 110, "% right"),
-                    ("avg", 110, "Average move"), ("meaning", 160, "'Right' means")]:
+    ttk.Label(tab_score, wraplength=1100, justify="left", foreground="#444444", text=(
+        "Every time the app says a stock is 'moving up', or Claude gives a Buy or Sell view, it notes the price. "
+        "Later it checks what the price did next. If the signals were useless, a stock would be higher about half the "
+        "time, like a coin flip, so look for numbers well above 50% and an average change above zero. "
+        "Under 10 results is too early to judge. Past results don't guarantee future ones.")).pack(anchor="w", pady=(0, 6))
+    score_txt = tk.Text(tab_score, height=5, wrap="word", font=("Segoe UI", 10), relief="flat",
+                        background="#F4F7FB", padx=10, pady=6)
+    score_txt.tag_configure("good", foreground="#1E7B34", font=("Segoe UI", 10, "bold"))
+    score_txt.tag_configure("bad", foreground="#B3261E", font=("Segoe UI", 10, "bold"))
+    score_txt.tag_configure("plain", foreground="#555555", font=("Segoe UI", 10, "bold"))
+    score_txt.pack(fill="x")
+    ttk.Label(tab_score, text="The detail", style="Big.TLabel", padding=(0, 6)).pack(anchor="w")
+    score_tv = ttk.Treeview(tab_score, columns=("what", "after", "n", "pct", "avg", "verdict"), show="headings", height=8)
+    for c, w, t in [("what", 300, "Signal"), ("after", 110, "Checked after"), ("n", 100, "Times checked"),
+                    ("pct", 150, "How often it worked"), ("avg", 150, "Average price change"), ("verdict", 260, "Verdict")]:
         score_tv.heading(c, text=t)
         score_tv.column(c, width=w, anchor="w")
     score_tv.tag_configure("good", background="#e3f7e3")
     score_tv.tag_configure("bad", background="#ffe0e0")
     score_tv.pack(fill="x")
-    ttk.Label(tab_score, text="Latest alerts and Claude views", style="Big.TLabel", padding=(0, 6)).pack(anchor="w")
+    ttk.Label(tab_score, text="Each signal and what the price did next", style="Big.TLabel", padding=(0, 6)).pack(anchor="w")
     srec_tv = ttk.Treeview(tab_score, columns=("time", "kind", "ticker", "price", "r1", "r2", "r3"), show="headings", height=8)
-    for c, w, t in [("time", 130, "When"), ("kind", 170, "What"), ("ticker", 80, "Ticker"), ("price", 80, "Price then"),
-                    ("r1", 120, "+30 min / +1 day"), ("r2", 120, "+1 hour / +5 days"), ("r3", 130, "+4 hours / +20 days")]:
+    for c, w, t in [("time", 130, "When"), ("kind", 170, "Signal"), ("ticker", 80, "Ticker"), ("price", 90, "Price then"),
+                    ("r1", 170, "First check"), ("r2", 170, "Second check"), ("r3", 170, "Third check")]:
         srec_tv.heading(c, text=t)
         srec_tv.column(c, width=w, anchor="w")
+    srec_tv.tag_configure("good", foreground="#1E7B34")
+    srec_tv.tag_configure("bad", foreground="#B3261E")
     srec_tv.pack(fill="both", expand=True)
     link_tickers(srec_tv, "ticker")
     make_sortable(score_tv)
@@ -1577,16 +1590,32 @@ def run_gui():
 
     def show_scorecard():
         fmt = lambda v: "" if v is None else f"{v:+.2f}%"
+        score_txt.config(state="normal")
+        score_txt.delete("1.0", "end")
+        for headline, tag, line in extras_mod.plain_summary():
+            score_txt.insert("end", headline + "  ", tag)
+            score_txt.insert("end", line + "\n")
+        score_txt.config(state="disabled")
         score_tv.delete(*score_tv.get_children())
         for what, after, n, pct, avg, meaning in extras_mod.summary():
-            tag = "" if pct is None or n < 5 else ("good" if pct >= 55 else "bad" if pct < 45 else "")
-            score_tv.insert("", "end", tags=(tag,), values=(what, after, n or "", "" if pct is None else f"{pct:.0f}%",
-                                                            fmt(avg), meaning if n else "waiting for results"))
+            verdict, tag = extras_mod.verdict(n, pct, avg)
+            score_tv.insert("", "end", tags=(tag if tag != "plain" else "",), values=(
+                what, after, n or "0",
+                "" if pct is None else f"{pct:.0f}% {meaning}", fmt(avg), verdict))
         srec_tv.delete(*srec_tv.get_children())
         for e in extras_mod.recent():
-            keys = ("30", "60", "240") if e["kind"] == "Moving up" else ("1", "5", "20")
-            srec_tv.insert("", "end", values=(e["time"].replace("T", " ")[:16], e["kind"], e["ticker"], f"{e['price']:.2f}",
-                                              *(fmt(e["after"].get(k)) or "waiting" for k in keys)))
+            alert = e["kind"] == "Moving up"
+            keys = (("30", "after 30 min"), ("60", "after 1 hour"), ("240", "after 4 hours")) if alert else \
+                   (("1", "after 1 day"), ("5", "after 5 days"), ("20", "after 20 days"))
+            cells = []
+            for k, label in keys:
+                v = e["after"].get(k)
+                cells.append(f"{v:+.2f}% {label}" if v is not None else f"waiting ({label[6:]})")
+            last = next((e["after"][k] for k, _ in reversed(keys) if e["after"].get(k) is not None), None)
+            bearish = e["kind"].endswith(("Sell", "Strong sell", "Avoid"))
+            tag = "" if last is None else ("good" if (last > 0) != bearish else "bad")
+            srec_tv.insert("", "end", tags=(tag,), values=(e["time"].replace("T", " ")[:16], e["kind"], e["ticker"],
+                                                          f"{e['price']:.2f}", *cells))
 
     show_scorecard()
 
@@ -1708,6 +1737,99 @@ def run_gui():
                 ai_tk.set(t)
 
     funds_tv.bind("<Double-1>", fill_from_funds)
+
+    # --- tab: Fund portfolios (each fund's total value and what % of it sits in each company)
+    tab_port = ttk.Frame(nb)
+    nb.add(tab_port, text="  Fund portfolios  ")
+    ttk.Label(tab_port, padding=(0, 4), foreground="#444444", text=(
+        "How big each fund is and how its money is split between companies, from its latest quarterly 13F filing "
+        "(US-listed shares only). Click a fund on the left to see its portfolio.")).pack(anchor="w")
+    port_pane = ttk.PanedWindow(tab_port, orient="horizontal")
+    port_pane.pack(fill="both", expand=True)
+    left = ttk.Frame(port_pane)
+    right = ttk.Frame(port_pane)
+    port_pane.add(left, weight=1)
+    port_pane.add(right, weight=1)
+    pf_tv = ttk.Treeview(left, columns=("fund", "value", "n", "top10", "top", "qtr"), show="headings")
+    for c, w, t in [("fund", 200, "Fund"), ("value", 80, "Total value"), ("n", 50, "Stocks"),
+                    ("top10", 65, "Top 10 = "), ("top", 90, "Biggest"), ("qtr", 65, "Quarter")]:
+        pf_tv.heading(c, text=t)
+        pf_tv.column(c, width=w, anchor="w")
+    pf_tv.pack(fill="both", expand=True)
+    make_sortable(pf_tv)
+    pf_title = tk.StringVar(value="Fund data is still loading...")
+    ttk.Label(right, textvariable=pf_title, style="Big.TLabel", wraplength=700, justify="left",
+              padding=(6, 0, 0, 4)).pack(anchor="w")
+    ph_tv = ttk.Treeview(right, columns=("ticker", "name", "pct", "bar", "value", "change"), show="headings")
+    for c, w, t in [("ticker", 60, "Ticker"), ("name", 170, "Company"), ("pct", 70, "% of fund"),
+                    ("bar", 110, ""), ("value", 75, "Value"), ("change", 140, "vs last quarter")]:
+        ph_tv.heading(c, text=t)
+        ph_tv.column(c, width=w, anchor="w")
+    ph_tv.tag_configure("up", foreground="#1E7B34")
+    ph_tv.tag_configure("down", foreground="#B3261E")
+    ph_tv.pack(fill="both", expand=True, padx=(6, 0))
+    link_tickers(ph_tv, "ticker")
+    make_sortable(ph_tv)
+
+    def money(v: float) -> str:
+        return f"${v / 1e9:,.1f}bn" if v >= 1e9 else f"${v / 1e6:,.0f}m"
+
+    def show_portfolios():
+        keep = pf_tv.selection()
+        pf_tv.delete(*pf_tv.get_children())
+        for f in sorted(worker.funds_data, key=lambda x: -x.get("total_value", 0)):
+            h = f.get("holdings") or []
+            top = h[0] if h else {}
+            top10 = sum(x.get("weight", 0) for x in h[:10])
+            pf_tv.insert("", "end", iid=f["name"], values=(
+                f["name"], money(f.get("total_value", 0)), f.get("positions", len(h)), f"{top10:.0f}%",
+                (top.get("ticker") or top.get("name", ""))[:18], f.get("quarter", "")))
+        if keep and pf_tv.exists(keep[0]):
+            pf_tv.selection_set(keep[0])
+        elif pf_tv.get_children():
+            pf_tv.selection_set(pf_tv.get_children()[0])
+        show_holdings()
+
+    def show_holdings(_e=None):
+        sel = pf_tv.selection()
+        ph_tv.delete(*ph_tv.get_children())
+        f = next((x for x in worker.funds_data if sel and x["name"] == sel[0]), None)
+        if not f:
+            return
+        h = f.get("holdings") or []
+        top10 = sum(x.get("weight", 0) for x in h[:10])
+        pf_title.set(f"{f['name']}: {money(f.get('total_value', 0))} in {f.get('positions', len(h))} US stocks "
+                     f"({f.get('quarter', '')}, filed {f.get('filed', '')}). Its 10 biggest holdings make up "
+                     f"{top10:.0f}% of the money.")
+        biggest = max((x.get("weight", 0) for x in h), default=1) or 1
+        for x in h[:300]:
+            w = x.get("weight", 0)
+            act = x.get("action", "")
+            if act == "NEW":
+                change = "New this quarter"
+            elif act in ("ADDED", "REDUCED") and x.get("change_pct") is not None:
+                change = f"{'Added' if act == 'ADDED' else 'Cut'} {abs(x['change_pct']):.0f}% of shares"
+            else:
+                change = "No change" if act == "No change" else act
+            tag = "up" if act in ("NEW", "ADDED") else "down" if act == "REDUCED" else ""
+            ph_tv.insert("", "end", tags=(tag,), values=(
+                x.get("ticker", ""), x.get("name", ""), f"{w:.2f}%", "█" * max(1, round(w / biggest * 12)) if w >= 0.05 else "",
+                money(x.get("value", 0)), change))
+        rest = sum(x.get("weight", 0) for x in h[300:])
+        if rest:
+            ph_tv.insert("", "end", values=("", f"{len(h) - 300} smaller holdings", f"{rest:.2f}%", "", "", ""))
+
+    pf_tv.bind("<<TreeviewSelect>>", show_holdings)
+
+    def fill_from_port(_e=None):
+        sel = ph_tv.selection()
+        if sel:
+            t = ph_tv.item(sel[0], "values")[0]
+            if t:
+                tk_var.set(t)
+                ai_tk.set(t)
+
+    ph_tv.bind("<Double-1>", fill_from_port)
 
     # --- buy form
     form = ttk.LabelFrame(root, text="I bought a stock", padding=8)
@@ -2219,6 +2341,7 @@ def run_gui():
                     busy_var.set(data)
                 elif kind == "funds":
                     show_funds()
+                    show_portfolios()
                 elif kind == "fund_prices":
                     fill_prices()
                 elif kind == "scorecard":

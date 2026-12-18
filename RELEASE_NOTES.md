@@ -1,5 +1,2 @@
-- Buy vs sell volume estimate on Moving up now, Favourite stocks and My open trades
-- "Big selling" warning and alert when one of your stocks drops on unusually heavy volume
-- Check for updates button (installs new versions for you; your data is kept)
-- Each pop-up has an ✕ and a "Turn off pop-ups" button
-- 10 more funds in the Hedge funds tab: Millennium, Point72, Elliott, Lone Pine, Greenlight (Einhorn), Icahn, ValueAct, Jana Partners, Fundsmith, Marshall Wace
+- Scorecard rewritten in plain English: says whether each kind of signal is worth following, with a clear verdict
+- New "Fund portfolios" tab: each fund's total value and the % of its money in each company

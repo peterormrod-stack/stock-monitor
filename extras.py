@@ -225,6 +225,56 @@ def summary() -> list[tuple]:
     return rows
 
 
+MIN_RESULTS = 10
+
+
+def verdict(n: int, pct: float | None, avg: float | None) -> tuple[str, str]:
+    """Plain-English judgement of a hit rate. Returns (text, tag) with tag good / bad / plain."""
+    if not n or pct is None:
+        return "No results yet", "plain"
+    if n < MIN_RESULTS:
+        return f"Too early to tell ({n} of {MIN_RESULTS} needed)", "plain"
+    if pct >= 60 and (avg or 0) > 0:
+        return "Promising: clearly better than chance", "good"
+    if pct >= 55 and (avg or 0) > 0:
+        return "Slightly better than a coin flip", "good"
+    if pct >= 45:
+        return "About a coin flip: no real edge", "plain"
+    return "Worse than chance: be careful", "bad"
+
+
+def plain_summary() -> list[tuple[str, str, str]]:
+    """A few sentences for the top of the Scorecard tab: (headline, tag, sentence)."""
+    rows = summary()
+    out = []
+
+    def pick(what, after):
+        return next((r for r in rows if r[0] == what and r[1] == after), None)
+
+    for what, after, label, verb in (
+            ("All 'moving up' alerts", "1 hour", "'Moving up' alerts", "the price was higher"),
+            ("Claude: Buy / Strong buy", "5 days", "Claude's Buy calls", "the price was higher"),
+            ("Claude: Sell / Strong sell / Avoid", "5 days", "Claude's Sell / Avoid calls", "the price had fallen")):
+        r = pick(what, after)
+        n, pct, avg = (r[2], r[3], r[4]) if r else (0, None, None)
+        text, tag = verdict(n, pct, avg)
+        if not n:
+            line = f"No results yet. Each one is checked {after} after it was given."
+        else:
+            hits = round(n * pct / 100)
+            line = (f"{after} later, {verb} {hits} times out of {n} ({pct:.0f}%), "
+                    f"with an average change of {avg:+.2f}%.")
+        out.append((f"{label}: {text}.", tag, line))
+    # best alert score, if there is enough data
+    best = [r for r in rows if r[0].strip().startswith("alerts with score") and r[1] == "1 hour"
+            and r[2] >= MIN_RESULTS and r[3] is not None]
+    if len(best) >= 2:
+        b = max(best, key=lambda r: r[3])
+        out.append(("Tip:", "plain", f"{b[0].strip().capitalize()} worked best ({b[3]:.0f}% higher an hour later). "
+                                     f"You could raise momentum.min_score in Settings.xlsx to only get those."))
+    return out
+
+
 def recent(limit: int = 200) -> list[dict]:
     """Latest alerts and Claude views with their outcomes, newest first."""
     d = _load()
