@@ -539,6 +539,25 @@ def write_yaml(cfg: dict) -> None:
         os.utime(YAML, (m, m))
 
 
+def add_new_funds(cfg: dict) -> bool:
+    """Funds added in an update go into your own list once (not if you switched them off)."""
+    try:
+        from funds import ADDED_FUNDS
+    except Exception:
+        return False
+    f = cfg.setdefault("funds", {})
+    lst = f.get("list")
+    if lst is None:
+        lst = f["list"] = {}
+    have = {str(c).zfill(10) for c in list(lst.values()) + list((f.get("list_off") or {}).values())}
+    added = False
+    for name, cik in ADDED_FUNDS.items():
+        if cik not in have and name not in lst and name not in (f.get("list_off") or {}):
+            lst[name] = cik
+            added = True
+    return added
+
+
 def startup(cfg: dict) -> dict:
     """At start: create Settings.xlsx if missing; pick whichever of the two files is newer."""
     if not XLSX.exists() or YAML.stat().st_mtime > XLSX.stat().st_mtime + 2:
@@ -549,9 +568,10 @@ def startup(cfg: dict) -> dict:
             pass  # Settings.xlsx is open in Excel; keep using the yaml
         return cfg
     new, _ = read_workbook(cfg)
-    if new != cfg:
+    fresh_funds = add_new_funds(new)
+    if new != cfg or fresh_funds:
         write_yaml(new)
-    if _workbook_outdated():
+    if fresh_funds or _workbook_outdated():
         try:
             build_workbook(new)          # add settings introduced by an update, keeping your values
             os.utime(YAML, (mtime(), mtime()))

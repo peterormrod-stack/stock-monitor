@@ -2,3 +2,4 @@
 - "Big selling" warning and alert when one of your stocks drops on unusually heavy volume
 - Check for updates button (installs new versions for you; your data is kept)
 - Each pop-up has an ✕ and a "Turn off pop-ups" button
+- 10 more funds in the Hedge funds tab: Millennium, Point72, Elliott, Lone Pine, Greenlight (Einhorn), Icahn, ValueAct, Jana Partners, Fundsmith, Marshall Wace

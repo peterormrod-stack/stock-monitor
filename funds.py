@@ -48,7 +48,20 @@ DEFAULT_FUNDS = [
     ("Viking Global", "0001103804"),
     ("Third Point (Loeb)", "0001040273"),
     ("Baupost Group (Klarman)", "0001061768"),
+    ("Millennium Management", "0001273087"),
+    ("Point72 (Cohen)", "0001603466"),
+    ("Elliott Investment Management", "0001791786"),
+    ("Lone Pine Capital", "0001061165"),
+    ("Greenlight / DME Capital (Einhorn)", "0001489933"),
+    ("Icahn (Carl Icahn)", "0000921669"),
+    ("ValueAct", "0001418814"),
+    ("Jana Partners", "0001998597"),
+    ("Fundsmith (Terry Smith)", "0001569205"),
+    ("Marshall Wace", "0001318757"),
 ]
+
+# added in 2026.12.18-8: put into existing users' lists once (unless they switched them off)
+ADDED_FUNDS = {'Millennium Management': '0001273087', 'Point72 (Cohen)': '0001603466', 'Elliott Investment Management': '0001791786', 'Lone Pine Capital': '0001061165', 'Greenlight / DME Capital (Einhorn)': '0001489933', 'Icahn (Carl Icahn)': '0000921669', 'ValueAct': '0001418814', 'Jana Partners': '0001998597', 'Fundsmith (Terry Smith)': '0001569205', 'Marshall Wace': '0001318757'}
 
 ARK_ETFS = {
     "ARKK": "https://assets.ark-funds.com/fund-documents/funds-etf-csv/ARK_INNOVATION_ETF_ARKK_HOLDINGS.csv",

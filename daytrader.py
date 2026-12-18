@@ -70,6 +70,7 @@ def load_config() -> dict:
     for path in (("news", "feeds"), ("funds", "list")):
         if path[1] in (mine.get(path[0]) or {}):
             cfg[path[0]][path[1]] = mine[path[0]][path[1]]
+    settings_sync.add_new_funds(cfg)
     return cfg
 
 
