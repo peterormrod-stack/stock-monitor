@@ -1,0 +1,4 @@
+- Buy vs sell volume estimate on Moving up now, Favourite stocks and My open trades
+- "Big selling" warning and alert when one of your stocks drops on unusually heavy volume
+- Check for updates button (installs new versions for you; your data is kept)
+- Each pop-up has an ✕ and a "Turn off pop-ups" button

@@ -1,0 +1,10 @@
+__pycache__/
+.venv*/
+build/
+dist/
+installer-output/
+*.spec
+funds/
+*.json
+*.xlsx
+*.log

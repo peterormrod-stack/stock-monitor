@@ -1,0 +1,63 @@
+# ------------------------------------------------------------------
+# Stock Alert Agent - your settings. Edit this file, then re-run.
+# Tickers use Yahoo Finance symbols: AAPL, MSFT, VOD.L (London), SAP.DE ...
+# ------------------------------------------------------------------
+
+# Stocks you DON'T own yet but would like to buy at the right price.
+watchlist:
+  - ticker: MSFT
+  - ticker: AAPL
+  - ticker: NVDA
+    max_forward_pe: 35        # optional: only "attractive" if forward P/E below this
+  - ticker: VOD.L
+    buy_below: 70             # optional: your own target price (in the stock's currency)
+
+# Stocks you DO own. Used for exit / take-profit / stop-loss alerts.
+holdings:
+  - ticker: GOOGL
+    buy_price: 150.00
+    buy_date: 2025-06-01      # used to track the highest price since you bought
+  # - ticker: AMZN
+  #   buy_price: 180
+  #   buy_date: 2025-03-15
+  #   stop_loss_pct: 10        # per-stock overrides of the defaults below
+  #   take_profit_pct: 40
+
+# Default rules (change to taste)
+rules:
+  # --- "attractively priced" (buy) signals ---
+  rsi_oversold: 30            # RSI(14) below this = oversold
+  drawdown_from_high_pct: 25  # down at least this much from its 52-week high
+  near_52w_low_pct: 10        # within this % of its 52-week low
+  below_200dma_pct: 10        # trading this % or more below its 200-day average
+  analyst_upside_pct: 25      # analyst mean target this % above price
+  min_buy_score: 2            # how many buy signals must fire before you're alerted
+
+  # --- exit signals for holdings ---
+  stop_loss_pct: 15           # down this much from your buy price
+  trailing_stop_pct: 20       # down this much from the highest close since you bought
+  take_profit_pct: 50         # up this much from your buy price
+  rsi_overbought: 75          # RSI(14) above this = overbought
+  exit_on_break_below_200dma: true
+
+# How you get alerted
+alerts:
+  windows_notification: true  # pop-up toast on your laptop
+  html_report: true           # writes reports/latest.html and opens it if there are alerts
+  open_report_when_alerts: true
+  repeat_same_alert_after_days: 3   # don't nag about the same signal every day
+
+  email:
+    enabled: false
+    # Gmail: create an "App password" (Google Account > Security > App passwords)
+    smtp_server: smtp.gmail.com
+    smtp_port: 587
+    from_address: you@example.com
+    to_address: you@example.com
+    # The password is read from the environment variable STOCK_AGENT_EMAIL_PASSWORD
+
+# Optional: a short plain-English AI commentary on today's alerts using Claude.
+# Needs an Anthropic API key in the environment variable ANTHROPIC_API_KEY.
+ai_summary:
+  enabled: false
+  model: claude-sonnet-5-5

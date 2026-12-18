@@ -1,0 +1,60 @@
+name: Build installer
+
+# Push a tag like v2026.12.18-8 (matching APP_VERSION in daytrader.py) to publish a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Check version matches tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path daytrader.py -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          if ("v$ver" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} doesn't match APP_VERSION $ver" }
+
+      - name: Build
+        shell: pwsh
+        run: ./build_windows.ps1
+
+      - name: Rename installer
+        shell: pwsh
+        run: Copy-Item "installer-output\Stock Monitor Setup.exe" "installer-output\StockMonitorSetup.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StockMonitorSetup
+          path: installer-output/StockMonitorSetup.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = if (Test-Path RELEASE_NOTES.md) { "RELEASE_NOTES.md" } else { $null }
+          if ($notes) {
+            gh release create "${{ github.ref_name }}" "installer-output/StockMonitorSetup.exe" --title "Stock Monitor ${{ github.ref_name }}" --notes-file $notes
+          } else {
+            gh release create "${{ github.ref_name }}" "installer-output/StockMonitorSetup.exe" --title "Stock Monitor ${{ github.ref_name }}" --notes "New version"
+          }

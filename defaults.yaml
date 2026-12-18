@@ -1,0 +1,143 @@
+# ------------------------------------------------------------------
+# Day-trading monitor settings. Edit, save, then restart the monitor.
+# ------------------------------------------------------------------
+
+# Markets to watch. Each one is scanned only while it is open.
+# Times are the exchange's local time; the program converts to your laptop's time.
+markets:
+  US:
+    enabled: true
+    timezone: America/New_York
+    open: "09:30"
+    close: "16:00"
+    ticker_suffix: ""           # US tickers have no suffix (AAPL)
+    yahoo_lists: [day_gainers, most_actives]   # Yahoo's live US mover lists
+    always_scan: [AAPL, MSFT, NVDA, TSLA, AMD, META, AMZN]
+    min_price: 5                # dollars, skips penny stocks
+    min_day_volume: 1000000     # skips thinly traded stocks
+    min_market_cap_millions: 1000   # $ millions; skips small, jumpy companies (0 = no limit)
+    max_day_gain_pct: 0         # skip stocks already up more than this today (0 = no limit)
+
+  London:
+    enabled: true
+    timezone: Europe/London
+    open: "08:00"
+    close: "16:30"
+    ticker_suffix: ".L"         # London tickers end in .L (BP.L, LLOY.L)
+    screen_exchange: LSE        # live top gainers + most active on the LSE
+    always_scan: [AZN.L, SHEL.L, HSBA.L, BP.L, RR.L, BARC.L, LLOY.L, GLEN.L, RIO.L, BA.L, VOD.L, IAG.L]
+    min_price: 20               # PENCE (London prices are quoted in pence), skips penny stocks
+    min_day_volume: 250000
+    min_market_cap_millions: 200    # £ millions (0 = no limit)
+    max_day_gain_pct: 0
+
+scanner:
+  every_minutes: 3              # how often to scan each open market
+  stocks_per_list: 50
+  realert_after_minutes: 60     # don't re-alert the same stock within this time
+
+momentum:
+  # Each rule that passes scores 1 point. Alert when score >= min_score.
+  min_score: 4
+  min_day_gain_pct: 2           # up at least this much on the day
+  rsi_min: 55                   # RSI (5-minute) in the "strong but not exhausted" zone
+  rsi_max: 75
+  relative_volume: 1.5          # recent volume vs today's average pace
+  ema_fast: 9
+  ema_slow: 20
+  opening_range_minutes: 15     # breakout above the high of the first 15 minutes
+  volume_window_minutes: 30     # buy vs sell volume estimate looks back this far
+  heavy_sell_volume_x: 3.0      # flag 'big selling' on scanner / favourites at this multiple
+
+selling:
+  check_every_seconds: 60
+  take_profit_pct: 3.0          # sell when up this much
+  stop_loss_pct: 1.5            # sell when down this much
+  trailing_stop_pct: 1.5        # once up by trail_activates_pct, sell if it drops this much from the high
+  trail_activates_pct: 1.0
+  exit_below_vwap: true         # momentum lost: price falls below VWAP
+  exit_on_ema_cross_down: true  # momentum lost: fast EMA crosses below slow EMA
+  close_before_end_minutes: 15  # remind you to close day trades before the market shuts
+  alert_on_heavy_selling: true   # warn when an open trade drops on unusually big volume
+  heavy_sell_volume_x: 3.0       # 'big' = this many times today's normal 5-minute volume
+
+alerts:
+  windows_notification: true
+  sound: true
+  phone: "off"                  # off, ntfy or telegram
+  phone_what: sell              # sell = sell alerts and warnings only; all = every alert
+  ntfy_topic: ""
+  telegram_token: ""
+  telegram_chat_id: ""
+
+data:
+  stale_minutes: 30             # warn if prices stop updating while a market is open
+
+risk:
+  daily_loss_limit_gbp: 0       # warn when today's loss reaches this (0 = off)
+
+fees:
+  per_deal_gbp: 0               # broker fee per buy or sell
+  fx_fee_pct: 0                 # broker's currency conversion fee on US trades
+
+news:
+  enabled: true
+  only_when_market_closed: true # news only while BOTH markets are shut; false = all the time
+  every_minutes: 10             # how often to check the news feeds
+  max_age_hours: 18             # ignore older articles
+  min_impact: 3                 # show headlines rated at least this (0-5) in the News tab
+  alert_impact: 4               # pop-up for headlines rated at least this
+  briefing_minutes_before_open: 30   # pre-market briefing pop-up
+  per_stock_news: true          # also pull Yahoo news for your trades + always_scan stocks
+  extra_tickers: []             # more tickers whose news you want, e.g. [PLTR, COIN]
+  # Optional: let Claude rate the headlines and write the briefing (much smarter than keywords).
+  # Needs an Anthropic API key in the Windows environment variable ANTHROPIC_API_KEY.
+  use_claude: false
+  claude_model: claude-haiku-5-5
+  feeds:
+    "CNBC Top News": https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114
+    "CNBC Markets": https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258
+    "MarketWatch Top Stories": https://feeds.content.dowjones.io/public/rss/mw_topstories
+    "MarketWatch Breaking": https://feeds.content.dowjones.io/public/rss/mw_bulletins
+    "Yahoo Finance": https://finance.yahoo.com/news/rssindex
+    "Federal Reserve": https://www.federalreserve.gov/feeds/press_all.xml
+    "Nasdaq Markets": https://www.nasdaq.com/feed/rssoutbound?category=Markets
+    "BBC Business": https://feeds.bbci.co.uk/news/business/rss.xml
+    "Guardian Business": https://www.theguardian.com/uk/business/rss
+    "Bank of England": https://www.bankofengland.co.uk/rss/news
+    "Yahoo UK Finance": https://uk.finance.yahoo.com/news/rssindex
+
+# Claude AI suggestions (information only, not financial advice)
+ai:
+  enabled: true
+  model: claude-opus-5-5
+  effort: high                  # low / medium / high: how hard Claude thinks
+  use_web_search: true          # let Claude look up the latest news
+  max_calls_per_day: 25         # cost guard
+  auto_review_momentum: false   # ask Claude about each new "moving up" alert (uses calls)
+  auto_review_sell_alerts: false  # ask Claude whenever a sell alert fires on your trades
+
+# Hedge funds: quarterly SEC 13F holdings + ARK's daily trades
+funds:
+  enabled: true
+  ark_daily: true
+  sec_contact_email: ""         # the SEC asks automated users for a contact email; add yours if downloads fail
+  list:
+    "Berkshire Hathaway (Buffett)": "0001067983"
+    "ARK Investment Management": "0001697748"
+    "Renaissance Technologies": "0001037389"
+    "BlackRock": "0001364742"
+    "Bridgewater Associates": "0001350694"
+    "Citadel Advisors": "0001423053"
+    "Pershing Square (Ackman)": "0001336528"
+    "Scion Asset Management (Burry)": "0001649339"
+    "Duquesne Family Office (Druckenmiller)": "0001536411"
+    "Appaloosa (Tepper)": "0001656456"
+    "Tiger Global": "0001167483"
+    "Soros Fund Management": "0001029160"
+    "Two Sigma Investments": "0001179392"
+    "D. E. Shaw": "0001009207"
+    "Coatue Management": "0001135730"
+    "Viking Global": "0001103804"
+    "Third Point (Loeb)": "0001040273"
+    "Baupost Group (Klarman)": "0001061768"
