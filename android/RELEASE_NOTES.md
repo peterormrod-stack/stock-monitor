@@ -1,7 +1,5 @@
-First Android version of Stock Monitor:
-- My trades: add the stock you bought and your buy price (plus your own stop and target if you like); you get a notification when to sell
-- Moving up: scans the US and London markets every few minutes for stocks starting an upward run
-- Favourites with live prices, Alerts history, News while the markets are shut and a briefing before each open
-- Settings for the sell rules, markets and scan lists; Check for updates
+- New Hedge funds tab, like the Windows app: Most bought and Most sold by 28 top funds (from their quarterly SEC 13F filings), ARK's daily trades, and Fund portfolios (each fund's size and what % sits in each company, with what it added, cut or sold)
+- Tap a stock there to open its chart or add it to your favourites
+- Settings: switch funds on or off, ARK daily trades, Wi-Fi-only downloads, SEC contact email
 
 Alerts are rules, not financial advice.
