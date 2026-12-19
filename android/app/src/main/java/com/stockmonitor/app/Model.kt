@@ -92,6 +92,11 @@ data class Settings(
     var newsOn: Boolean = true,
     var newsMinImpact: Int = 3,
     var newsAlertImpact: Int = 4,
+    var fundsOn: Boolean = true,
+    var arkOn: Boolean = true,
+    var fundsWifiOnly: Boolean = true,       // big funds' filings can be tens of MB
+    var secEmail: String = "",               // the SEC asks automated users for a contact email
+    var fundsOff: MutableSet<String> = mutableSetOf(),   // funds switched off by name
 )
 
 fun marketFor(ticker: String, markets: List<MarketSettings>): MarketSettings =
@@ -188,6 +193,8 @@ fun Settings.toJson(): JSONObject {
         .put("scannerOn", scannerOn).put("scanEveryMinutes", scanEveryMinutes).put("stocksPerList", stocksPerList)
         .put("realertAfterMinutes", realertAfterMinutes).put("notifyMovers", notifyMovers)
         .put("newsOn", newsOn).put("newsMinImpact", newsMinImpact).put("newsAlertImpact", newsAlertImpact)
+        .put("fundsOn", fundsOn).put("arkOn", arkOn).put("fundsWifiOnly", fundsWifiOnly).put("secEmail", secEmail)
+        .put("fundsOff", JSONArray(fundsOff.toList()))
 }
 
 /** Missing keys keep their defaults, so new settings appear after an update. */
@@ -229,5 +236,10 @@ fun settingsFrom(o: JSONObject): Settings {
     st.newsOn = o.optBoolean("newsOn", st.newsOn)
     st.newsMinImpact = o.optInt("newsMinImpact", st.newsMinImpact)
     st.newsAlertImpact = o.optInt("newsAlertImpact", st.newsAlertImpact)
+    st.fundsOn = o.optBoolean("fundsOn", st.fundsOn)
+    st.arkOn = o.optBoolean("arkOn", st.arkOn)
+    st.fundsWifiOnly = o.optBoolean("fundsWifiOnly", st.fundsWifiOnly)
+    st.secEmail = o.optString("secEmail", st.secEmail)
+    o.optJSONArray("fundsOff")?.let { st.fundsOff = strings(it).toMutableSet() }
     return st
 }

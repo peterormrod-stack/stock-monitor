@@ -38,6 +38,7 @@ class MonitorService : Service() {
     private var lastFav = 0L
     private var lastNews = 0L
     private var briefed = mutableSetOf<String>()
+    private var fundsJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -51,6 +52,8 @@ class MonitorService : Service() {
         ServiceCompat.startForeground(this, ONGOING_ID, ongoing("Starting..."),
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
         if (intent?.action == ACTION_CHECK_NOW) { lastScan.clear(); lastFav = 0; lastNews = 0 }
+        if (intent?.action == ACTION_FUNDS_NOW) fundsDay = ""
+        if (fundsJob?.isActive != true) fundsJob = scope.launch { fundsLoop() }
         if (loop?.isActive != true) loop = scope.launch { run() }
         else if (intent?.action == ACTION_CHECK_NOW) { loop?.cancel(); loop = scope.launch { run() } }
         return START_STICKY
@@ -80,6 +83,65 @@ class MonitorService : Service() {
             val sleepMin = if (anyOpen) 1.0 else (markets.minOfOrNull { it.minutesToOpen() } ?: 30.0).coerceIn(1.0, 10.0)
             delay((sleepMin * 60_000).toLong())
         }
+    }
+
+    // ------------------------------------------------------------ hedge funds, once a day
+    private var fundsDay = ""
+
+    private fun unmetered(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    private suspend fun fundsLoop() {
+        Repo.loadFunds()
+        while (scope.isActive) {
+            val st = Repo.settings
+            val today = LocalDate.now().toString()
+            if (st.fundsOn && fundsDay != today) {
+                if (st.fundsWifiOnly && !unmetered()) {
+                    Repo.fundsStatus.value = "Waiting for Wi-Fi to download fund filings (change this in Settings)."
+                } else {
+                    fundsDay = today
+                    runCatching { refreshFunds(st) }.onFailure { Repo.fundsStatus.value = "Couldn't update fund data: ${it.message}" }
+                }
+            }
+            delay(60_000)
+        }
+    }
+
+    private fun refreshFunds(st: Settings) {
+        val dir = Repo.fundsDir
+        val sec = Funds.SEC(st.secEmail)
+        val got = mutableListOf<FundReport>()
+        val list = Funds.DEFAULT_FUNDS.filter { it.key !in st.fundsOff }
+        for ((i, e) in list.entries.withIndex()) {
+            Repo.fundsStatus.value = "Checking hedge fund filings (${i + 1} of ${list.size}): ${e.key}..."
+            try {
+                Funds.refreshFund(sec, dir, e.key, e.value)?.let { got += it }
+            } catch (ex: Exception) {
+                Repo.fundsStatus.value = "${e.key}: ${ex.message}"
+            } catch (oom: OutOfMemoryError) {
+                Repo.fundsStatus.value = "${e.key}: filing too big for this phone"
+            }
+            Repo.funds = got.toList() + Repo.funds.filter { f -> got.none { it.name == f.name } && f.name in list.keys }
+            Repo.fundsChanged()
+        }
+        Repo.funds = got.toList()
+        Repo.fundsChanged()
+        Repo.fundsStatus.value = "Looking up tickers for fund holdings..."
+        Repo.cusipTickers = Funds.mapTickers(dir, got.flatMap { Funds.interestingCusips(it) }, 240_000) { done, total ->
+            Repo.cusipTickers = Funds.loadTickers(dir)
+            Repo.fundsStatus.value = "Looking up tickers for fund holdings ($done of $total)..."
+            Repo.fundsChanged()
+        }
+        if (st.arkOn) {
+            Repo.fundsStatus.value = "Checking ARK's daily trades..."
+            Repo.ark = Funds.refreshArk(dir)
+        }
+        Repo.fundsStatus.value = "Updated " + System.currentTimeMillis().clock()
+        Repo.fundsChanged()
     }
 
     private fun holdWake(on: Boolean) {
@@ -211,6 +273,7 @@ class MonitorService : Service() {
         const val CH_SELL = "sell"
         const val CH_ALERTS = "alerts"
         const val ACTION_CHECK_NOW = "check_now"
+        const val ACTION_FUNDS_NOW = "funds_now"
 
         fun channels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -221,9 +284,10 @@ class MonitorService : Service() {
                 .apply { description = "Stocks starting an upward run, big news and the pre-market briefing" })
         }
 
-        fun start(ctx: Context, checkNow: Boolean = false) {
+        fun start(ctx: Context, checkNow: Boolean = false, fundsNow: Boolean = false) {
             val i = Intent(ctx, MonitorService::class.java)
             if (checkNow) i.action = ACTION_CHECK_NOW
+            if (fundsNow) i.action = ACTION_FUNDS_NOW
             ContextCompat.startForegroundService(ctx, i)
         }
 

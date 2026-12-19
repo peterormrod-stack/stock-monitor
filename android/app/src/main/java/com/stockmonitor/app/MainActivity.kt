@@ -47,7 +47,7 @@ import java.time.format.DateTimeFormatter
 
 private val UP = Color(0xFF2E7D32)
 private val DOWN = Color(0xFFC62828)
-private val TABS = listOf("My trades", "Moving up", "Favourites", "Alerts", "News", "Settings")
+private val TABS = listOf("My trades", "Moving up", "Favourites", "Alerts", "News", "Hedge funds", "Settings")
 
 class MainActivity : ComponentActivity() {
     private val tab = mutableIntStateOf(0)
@@ -130,6 +130,7 @@ fun App(tab: MutableIntState) {
                 2 -> FavouritesTab(ver)
                 3 -> AlertsTab(ver)
                 4 -> NewsTab(ver)
+                5 -> FundsTab(ver)
                 else -> SettingsTab()
             }
         }
@@ -432,6 +433,12 @@ fun SettingsTab() {
     var scannerOn by remember { mutableStateOf(s.scannerOn) }
     var notifyMovers by remember { mutableStateOf(s.notifyMovers) }
     var newsOn by remember { mutableStateOf(s.newsOn) }
+    var fundsOn by remember { mutableStateOf(s.fundsOn) }
+    var arkOn by remember { mutableStateOf(s.arkOn) }
+    var wifiOnly by remember { mutableStateOf(s.fundsWifiOnly) }
+    var secEmail by remember { mutableStateOf(s.secEmail) }
+    val fundOn = remember { mutableStateMapOf<String, Boolean>().apply { Funds.DEFAULT_FUNDS.keys.forEach { put(it, it !in s.fundsOff) } } }
+    var showFunds by remember { mutableStateOf(false) }
     var vwapExit by remember { mutableStateOf(s.selling.exitBelowVwap) }
     var emaExit by remember { mutableStateOf(s.selling.exitOnEmaCrossDown) }
     var heavyExit by remember { mutableStateOf(s.selling.alertOnHeavySelling) }
@@ -497,6 +504,19 @@ fun SettingsTab() {
         Toggle("Warn when the short-term trend turns down", emaExit) { emaExit = it }
         Toggle("Warn on heavy selling volume", heavyExit) { heavyExit = it }
         numbers.forEach { (label, key, _) -> NumberField(label, fields[key] ?: "", { fields[key] = it }) }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+        Text("Hedge funds", fontWeight = FontWeight.Bold)
+        Toggle("Track hedge funds' quarterly 13F filings", fundsOn) { fundsOn = it }
+        Toggle("Track ARK's daily trades", arkOn) { arkOn = it }
+        Toggle("Download fund filings on Wi-Fi only (big funds' files are large)", wifiOnly) { wifiOnly = it }
+        OutlinedTextField(secEmail, { secEmail = it.trim() }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("SEC contact email (the SEC asks for one; add yours if downloads fail)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+        TextButton(onClick = { showFunds = !showFunds }) {
+            Text((if (showFunds) "Hide" else "Choose") + " funds (${fundOn.count { it.value }} of ${fundOn.size} on)")
+        }
+        if (showFunds) Funds.DEFAULT_FUNDS.keys.forEach { n -> Toggle(n, fundOn[n] == true) { fundOn[n] = it } }
 
         Spacer(Modifier.height(12.dp))
         Button(onClick = {
@@ -514,6 +534,8 @@ fun SettingsTab() {
             s.newsMinImpact = n("newsMin", s.newsMinImpact.toDouble()).toInt().coerceIn(0, 5)
             s.newsAlertImpact = n("newsAlert", s.newsAlertImpact.toDouble()).toInt().coerceIn(0, 6)
             s.scannerOn = scannerOn; s.notifyMovers = notifyMovers; s.newsOn = newsOn
+            s.fundsOn = fundsOn; s.arkOn = arkOn; s.fundsWifiOnly = wifiOnly; s.secEmail = secEmail
+            s.fundsOff = fundOn.filter { !it.value }.keys.toMutableSet()
             s.markets.forEach { mk ->
                 mk.enabled = marketOn[mk.name] == true
                 mk.alwaysScan = (lists[mk.name] ?: "").split(',', ' ', '\n').map { it.trim().uppercase() }.filter { it.isNotEmpty() }

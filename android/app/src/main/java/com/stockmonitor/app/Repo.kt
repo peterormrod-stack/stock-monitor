@@ -27,9 +27,31 @@ object Repo {
     val lastHitAlert = mutableMapOf<String, Long>()
     var monitorOn = true; private set
 
+    // hedge funds (kept in memory; cached as files in the funds folder)
+    lateinit var fundsDir: File; private set
+    @Volatile var funds: List<FundReport> = emptyList()
+    @Volatile var ark: Map<String, ArkReport> = emptyMap()
+    @Volatile var cusipTickers: Map<String, String> = emptyMap()
+    val fundsStatus = MutableStateFlow("")
+    @Volatile var fundsLoaded = false
+
+    /** Load cached fund data (once, off the main thread). */
+    fun loadFunds() {
+        if (fundsLoaded) return
+        fundsLoaded = true
+        funds = Funds.DEFAULT_FUNDS.mapNotNull { (n, cik) -> Funds.cached(fundsDir, cik)?.copy(name = n) }
+            .filter { it.name !in settings.fundsOff }
+        ark = Funds.cachedArk(fundsDir)
+        cusipTickers = Funds.loadTickers(fundsDir)
+        version.value++
+    }
+
+    fun fundsChanged() { version.value++ }
+
     fun init(ctx: Context) {
         if (::dir.isInitialized) return
         dir = ctx.filesDir
+        fundsDir = File(dir, "funds").apply { mkdirs() }
         synchronized(this) {
             read("settings.json")?.let { settings = settingsFrom(JSONObject(it)) }
             read("trades.json")?.let { a -> JSONArray(a).forEachObj { trades += tradeFrom(it) } }
@@ -75,7 +97,12 @@ object Repo {
         version.value++
     }
 
-    fun saveSettings(s: Settings) { synchronized(this) { settings = s }; changed("settings") }
+    fun saveSettings(s: Settings) {
+        synchronized(this) { settings = s }
+        changed("settings")
+        fundsLoaded = false
+        Thread { loadFunds() }.start()      // shows funds switched on or off straight away
+    }
 
     fun setMonitorOn(ctx: Context, on: Boolean) {
         monitorOn = on
